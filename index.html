@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Boxing Fight 3D</title>
+  <style>
+    :root { --ui-bg: rgba(0,0,0,0.85); --accent: #16a34a; }
+    html, body { margin:0; height:100%; background:#0b0b0b; color:#fff; font-family: system-ui, -apple-system, Arial, sans-serif; }
+    #ui { position: fixed; inset: 0; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:14px;
+      background: var(--ui-bg); z-index: 20; padding:20px; text-align:center; }
+    h1 { margin: 0 0 4px; font-size: clamp(22px, 3vw, 34px); }
+    .row { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; }
+    label { font-size: 14px; opacity: 0.9; margin-right:6px; }
+    select, button { padding: 10px 14px; border-radius: 10px; border: 1px solid #333; background:#111; color:#fff; font-size:16px; }
+    #fightBtn { background: var(--accent); border:none; font-weight:700; letter-spacing:0.5px; box-shadow: 0 6px 20px rgba(22,163,74,0.35); }
+    #canvas { position: fixed; inset:0; display:block; width:100%; height:100%; }
+    #hud { position: fixed; inset: 10px 10px auto 10px; display:flex; flex-direction:column; gap:8px; z-index:15; pointer-events:none; }
+    .timer { align-self:center; background:rgba(0,0,0,0.5); padding:6px 12px; border-radius:10px; font-weight:700; font-size: clamp(18px, 2.5vw, 26px); }
+    .round { align-self:center; background:rgba(0,0,0,0.4); padding:4px 10px; border-radius:8px; font-size: 14px; }
+    .bars { display:flex; justify-content:space-between; gap:10px; width: min(100%, 900px); align-self:center; }
+    .bar { flex:1; height:12px; background:#222; border-radius:999px; overflow:hidden; box-shadow: inset 0 0 0 1px #333; }
+    .bar > span { display:block; height:100%; width:100%; background: linear-gradient(90deg, #ef4444, #f59e0b); transition: width .25s ease; }
+    .bar.right > span { background: linear-gradient(90deg, #22c55e, #3b82f6); }
+    #pauseBtn { position: fixed; right: 12px; bottom: 12px; z-index: 16; background:#ef4444; border:none; color:#fff;
+      padding:10px 14px; border-radius:10px; font-weight:700; display:none; pointer-events:auto; }
+    #message { position: fixed; inset:0; display:none; place-items:center; z-index: 25; background: rgba(0,0,0,0.55);
+      font-size: clamp(20px, 3.3vw, 36px); font-weight:800; color:#ffe36e; text-align:center; padding:20px; }
+    button { min-width: 120px; min-height: 44px; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>🥊 Boxing Fight 3D</h1>
+    <div class="row">
+      <label>⏱ Round:</label>
+      <select id="duration">
+        <option value="60000">1 min</option>
+        <option value="120000">2 min</option>
+        <option value="180000" selected>3 min</option>
+      </select>
+      <label>🔁 Rounds:</label>
+      <select id="rounds">
+        <option value="1">1</option>
+        <option value="3" selected>3</option>
+        <option value="5">5</option>
+      </select>
+      <label>⚡ Level:</label>
+      <select id="level">
+        <option value="easy">Easy</option>
+        <option value="medium" selected>Medium</option>
+        <option value="hard">Hard</option>
+      </select>
+    </div>
+    <button id="fightBtn">FIGHT</button>
+    <small style="opacity:0.8">Tip: Works on phones too • Models already included</small>
+  </div>
+
+  <canvas id="canvas"></canvas>
+
+  <div id="hud">
+    <div class="timer" id="timer">–</div>
+    <div class="round" id="roundLabel"></div>
+    <div class="bars">
+      <div class="bar" title="Your Health"><span id="p1"></span></div>
+      <div class="bar right" title="Opponent Health"><span id="p2"></span></div>
+    </div>
+  </div>
+
+  <button id="pauseBtn">Pause</button>
+  <div id="message"></div>
+
+  <audio id="crowd" loop><source src="crowd.mp3" type="audio/mpeg"></audio>
+  <audio id="punch"><source src="punch.mp3" type="audio/mpeg"></audio>
+  <audio id="gong"><source src="gong.mp3" type="audio/mpeg"></audio>
+  <audio id="applause"><source src="applause.mp3" type="audio/mpeg"></audio>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script>
+    const ui       = document.getElementById('ui');
+    const canvas   = document.getElementById('canvas');
+    const fightBtn = document.getElementById('fightBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const timerEl  = document.getElementById('timer');
+    const roundEl  = document.getElementById('roundLabel');
+    const msgEl    = document.getElementById('message');
+    const p1El     = document.getElementById('p1');
+    const p2El     = document.getElementById('p2');
+
+    const crowd = document.getElementById('crowd');
+    const punch = document.getElementById('punch');
+    const gong  = document.getElementById('gong');
+    const applause = document.getElementById('applause');
+
+    let scene, camera, renderer, mixer;
+    let ring, opponent, actions = {}, idleAction;
+    let uiHidden = false;
+    let currentRound = 1, totalRounds = 1, roundDuration = 60000, endTime = 0, paused = false, remainMs = 0;
+    let moveInterval, timerInterval;
+    let p1 = 100, p2 = 100;
+
+    function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+
+    function setup3D(){
+      scene    = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b0b0b);
+      camera   = new THREE.PerspectiveCamera(65, window.innerWidth/window.innerHeight, 0.1, 1000);
+      camera.position.set(0, 1.7, 4);
+
+      renderer = new THREE.WebGLRenderer({ canvas, antialias:true, alpha:false });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+
+      const amb = new THREE.AmbientLight(0x404040, 1.0); scene.add(amb);
+      const spot = new THREE.SpotLight(0xffffff, 2.0, 35, Math.PI/6, 0.3, 1.5);
+      spot.position.set(0, 10, 5); spot.target.position.set(0, 0, 0);
+      scene.add(spot); scene.add(spot.target);
+
+      const ringGroup = new THREE.Group();
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(10,10), new THREE.MeshPhongMaterial({ color:0x2a2a2a }));
+      floor.rotation.x = -Math.PI/2; ringGroup.add(floor);
+      scene.add(ringGroup);
+      ring = ringGroup;
+
+      window.addEventListener('resize', onResize);
+    }
+
+    function onResize(){
+      if(!camera || !renderer) return;
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function render(){
+      requestAnimationFrame(render);
+      if(mixer && !paused){ mixer.update(1/60); }
+      renderer.render(scene, camera);
+    }
+
+    function playClip(nameSubstr){
+      if(!actions || Object.keys(actions).length === 0) return false;
+      const keys = Object.keys(actions);
+      const lc = nameSubstr.toLowerCase();
+      const match = keys.find(k => k.toLowerCase().includes(lc));
+      if(!match) return false;
+      for(const k of keys){ actions[k].stop(); }
+      actions[match].reset().fadeIn(0.1).play();
+      return true;
+    }
+
+    function cameraShake(intensity=0.04, duration=120){
+      const start = performance.now();
+      const base = camera.position.clone();
+      function tick(now){
+        const t = now - start;
+        if(t < duration){
+          camera.position.x = base.x + (Math.random()-0.5)*intensity;
+          camera.position.y = base.y + (Math.random()-0.5)*intensity;
+          requestAnimationFrame(tick);
+        } else {
+          camera.position.copy(base);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+
+    async function loadModels(){
+      return new Promise((resolve) => {
+        const loader = new THREE.GLTFLoader();
+        let loaded = 0, needed = 2;
+        loader.load('models/ring.glb', (gltf) => {
+          if(ring) scene.remove(ring);
+          ring = gltf.scene; ring.scale.set(1.5,1.5,1.5); scene.add(ring);
+          if(++loaded === needed) resolve();
+        }, undefined, () => { if(++loaded === needed) resolve(); });
+        loader.load('models/boxer.glb', (gltf) => {
+          opponent = gltf.scene; opponent.position.set(0,0,0);
+          opponent.traverse(o => { if(o.isMesh){ o.castShadow = true; o.receiveShadow = true; } });
+          scene.add(opponent);
+          if(gltf.animations && gltf.animations.length){
+            mixer = new THREE.AnimationMixer(opponent);
+            actions = {};
+            for(const clip of gltf.animations){ actions[clip.name] = mixer.clipAction(clip); }
+            const idleKey = Object.keys(actions).find(k => k.toLowerCase().includes('idle')) || Object.keys(actions)[0];
+            const idle = actions[idleKey]; idle && idle.play();
+          }
+          if(++loaded === needed) resolve();
+        }, undefined, () => { if(++loaded === needed) resolve(); });
+      });
+    }
+
+    function startRoundLoop(){
+      const level = document.getElementById('level').value;
+      const speed = (level === 'easy') ? 2200 : (level === 'hard') ? 900 : 1500;
+
+      clearInterval(moveInterval);
+      moveInterval = setInterval(() => {
+        if(paused) return;
+        const choices = ['jab','cross','hook','upper','block','roll','idle'];
+        const c = choices[Math.floor(Math.random()*choices.length)];
+
+        if(['jab','cross','hook','upper'].includes(c)){
+          if(Math.random() < 0.5){ p1 -= Math.random()*4+2; } else { p2 -= Math.random()*4+2; }
+          p1 = clamp(p1, 0, 100); p2 = clamp(p2, 0, 100);
+          p1El.style.width = p1 + '%'; p2El.style.width = p2 + '%';
+          punch.currentTime = 0; punch.play();
+          cameraShake();
+        }
+
+        let played = false;
+        if(actions && Object.keys(actions).length){
+          const variants = (c === 'upper') ? ['uppercut','upper'] : [c];
+          for(const key of variants){
+            if(playClip(key)){ played = true; break; }
+          }
+        }
+      }, speed);
+    }
+
+    function startFight(){
+      ui.style.display = 'none'; uiHidden = true;
+      p1 = 100; p2 = 100; p1El.style.width = '100%'; p2El.style.width = '100%';
+      msgEl.style.display = 'none'; pauseBtn.style.display = 'block';
+      paused = false;
+
+      gong.currentTime = 0; gong.play();
+      setTimeout(() => { crowd.volume = 0.8; crowd.play(); }, 600);
+
+      currentRound = 1;
+      totalRounds  = parseInt(document.getElementById('rounds').value, 10);
+      roundDuration = parseInt(document.getElementById('duration').value, 10);
+      roundEl.textContent = `Round ${currentRound} / ${totalRounds}`;
+
+      endTime = Date.now() + roundDuration;
+      startTimer();
+      startRoundLoop();
+    }
+
+    function startTimer(){
+      clearInterval(timerInterval);
+      timerInterval = setInterval(() => {
+        if(paused) return;
+        const left = Math.max(0, endTime - Date.now());
+        timerEl.textContent = Math.ceil(left/1000) + 's';
+        if(left <= 0){ endRound(); }
+      }, 300);
+    }
+
+    function endRound(){
+      clearInterval(timerInterval);
+      clearInterval(moveInterval);
+      if(mixer){ mixer.stopAllAction(); }
+      crowd.pause(); crowd.currentTime = 0;
+      applause.currentTime = 0; applause.play();
+      gong.currentTime = 0; gong.play();
+      pauseBtn.style.display = 'none';
+      msgEl.style.display = 'grid';
+      msgEl.textContent = (currentRound < totalRounds) ? 'الجولة انتهت!' : '🏆 المباراة انتهت!';
+
+      if(currentRound < totalRounds){
+        setTimeout(() => {
+          currentRound++;
+          roundEl.textContent = `Round ${currentRound} / ${totalRounds}`;
+          endTime = Date.now() + roundDuration;
+          p1 = clamp(p1 + 10, 0, 100); p2 = clamp(p2 + 10, 0, 100);
+          p1El.style.width = p1 + '%'; p2El.style.width = p2 + '%';
+          msgEl.style.display = 'none';
+          pauseBtn.style.display = 'block';
+          crowd.play();
+          startTimer();
+          startRoundLoop();
+        }, 3000);
+      } else {
+        setTimeout(() => {
+          ui.style.display = 'flex'; uiHidden = false;
+          msgEl.style.display = 'none';
+        }, 3500);
+      }
+    }
+
+    function togglePause(){
+      if(!uiHidden) return;
+      paused = !paused;
+      if(paused){
+        remainMs = endTime - Date.now();
+        crowd.pause();
+        pauseBtn.textContent = 'Resume';
+      } else {
+        endTime = Date.now() + remainMs;
+        crowd.play();
+        pauseBtn.textContent = 'Pause';
+      }
+    }
+
+    setup3D();
+    (async () => { await loadModels(); render(); })();
+
+    fightBtn.addEventListener('click', () => { crowd.play().catch(()=>{}); crowd.pause(); startFight(); });
+    pauseBtn.addEventListener('click', togglePause);
+    document.addEventListener('gesturestart', e => e.preventDefault());
+  </script>
+</body>
+</html>
